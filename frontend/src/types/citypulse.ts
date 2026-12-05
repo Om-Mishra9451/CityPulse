@@ -136,6 +136,11 @@ export interface CivicIssue {
   sourceLabel?: string;
   sourceUrl?: string;
   reporterDisplayLabel: string;
+  phash?: string | null;
+  verificationStatus?: string;
+  slaDeadlineAt?: string | null;
+  escalated?: boolean;
+  escalationLevel?: number;
   images: IssueImage[];
   history: StatusHistoryItem[];
   createdAt: string;

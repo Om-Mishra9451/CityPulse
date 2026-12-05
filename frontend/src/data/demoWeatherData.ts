@@ -189,6 +189,7 @@ export function buildDemoWeatherDataset(
       windGustsKmh: gust,
       relativeHumidity: cfg.humidity,
       soilMoisture: soil,
+      temperatureC: scenarioId === 'EXTREME_WEATHER' ? 27 : scenarioId === 'HEAVY_RAIN' ? 28 : scenarioId === 'STRONG_WIND' ? 31 : 33,
       weatherCode: code,
       weatherLabel: describeWmoWeatherCode(code),
     });
@@ -223,6 +224,7 @@ export function buildDemoWeatherDataset(
       dateLabelIst: formatIstDateLabel(dateIso),
       precipitationSumMm: dailyRain,
       precipitationProbabilityMax: dailyProb,
+      windSpeedMaxKmh: Math.max(8, Math.round(dailyGust * 0.68)),
       windGustsMaxKmh: dailyGust,
     };
   });

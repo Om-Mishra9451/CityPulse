@@ -33,6 +33,7 @@ export interface HourlyWeatherPoint {
   windGustsKmh: number;
   relativeHumidity: number;
   soilMoisture: number;
+  temperatureC?: number;
   weatherCode: number;
   weatherLabel: string;
 }
@@ -42,6 +43,7 @@ export interface DailyWeatherPoint {
   dateLabelIst: string;
   precipitationSumMm: number;
   precipitationProbabilityMax: number;
+  windSpeedMaxKmh?: number;
   windGustsMaxKmh: number;
 }
 

@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Camera, CheckCircle2, MapPin, Play, Wrench } from 'lucide-react';
+import { Camera, CheckCircle2, ClipboardCheck, MapPin, Play, Wrench } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
 import { CivicIssue } from '../types/citypulse';
 import { CategoryPill, DemoBadge, PriorityBadge, StatusBadge } from '../components/Badges';
 
 export const FieldWorkerDashboard: React.FC = () => {
+  const { demoMode, demoIssues, inspections, logFieldInspection } = useCivicIntelligence();
   const [tasks, setTasks] = useState<CivicIssue[]>([]);
   const [notesById, setNotesById] = useState<Record<number, string>>({});
+  const [progressById, setProgressById] = useState<Record<number, number>>({});
   const [feedback, setFeedback] = useState('');
 
   const load = async () => {
@@ -61,11 +64,15 @@ export const FieldWorkerDashboard: React.FC = () => {
 
       {feedback && <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-sm text-teal-800">{feedback}</div>}
 
-      {tasks.length === 0 ? (
+      {tasks.length === 0 && !demoMode ? (
         <div className="card-surface p-8 text-center text-sm text-slate-500">No active tasks currently assigned to your crew.</div>
       ) : (
         <div className="space-y-4">
-          {tasks.map((task) => (
+          {(demoMode ? [...tasks, ...demoIssues.filter((d) => ['ASSIGNED', 'IN_PROGRESS', 'REOPENED'].includes(d.status) && !tasks.some((t) => t.id === d.id))] : tasks).map((task) => {
+            const taskInspections = inspections.filter((insp) => insp.issueId === String(task.id));
+            const latestInsp = taskInspections[0];
+            const progress = progressById[task.id] ?? latestInsp?.repairProgressPct ?? (task.status === 'IN_PROGRESS' ? 50 : 15);
+            return (
             <div key={task.id} className="card-surface p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1.5">
@@ -85,13 +92,32 @@ export const FieldWorkerDashboard: React.FC = () => {
                       {task.addressText} ({task.latitude.toFixed(4)}, {task.longitude.toFixed(4)})
                     </span>
                   </div>
+                  {latestInsp && (
+                    <div className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 mt-1 inline-flex items-center gap-1.5">
+                      <ClipboardCheck className="w-3.5 h-3.5" />
+                      Last Inspection: <strong>{latestInsp.inspectionStatus}</strong> ({latestInsp.repairProgressPct}%) ·{' '}
+                      {new Date(latestInsp.inspectedAt).toLocaleString('en-IN')}
+                    </div>
+                  )}
                 </div>
                 <PriorityBadge level={task.priorityLevel} score={task.priorityScore} />
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
                 <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-slate-700">Resolution / Field Notes</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">Resolution / Inspection Findings</label>
+                    <span className="text-[11px] font-semibold text-teal-700">Progress: {progress}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={progress}
+                    onChange={(e) => setProgressById((prev) => ({ ...prev, [task.id]: Number(e.target.value) }))}
+                    className="w-full accent-teal-600"
+                  />
                   <input
                     value={notesById[task.id] || ''}
                     onChange={(e) => setNotesById((prev) => ({ ...prev, [task.id]: e.target.value }))}
@@ -112,7 +138,25 @@ export const FieldWorkerDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-end justify-end gap-2">
+                <div className="flex flex-wrap items-end justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await logFieldInspection({
+                        issueId: task.id,
+                        issueTitle: task.title,
+                        locality: task.zoneName || 'Lucknow',
+                        inspectionStatus: progress >= 100 ? 'COMPLETED' : 'IN_PROGRESS',
+                        findings: notesById[task.id] || `Field inspection logged (${progress}% completion).`,
+                        repairProgressPct: progress,
+                      });
+                      setFeedback(`Logged inspection timestamp & ${progress}% progress for ${task.trackingCode}.`);
+                    }}
+                    className="px-3 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 inline-flex items-center gap-1.5"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5" />
+                    Log Inspection
+                  </button>
                   {(task.status === 'ASSIGNED' || task.status === 'REOPENED') && (
                     <button
                       type="button"
@@ -136,7 +180,30 @@ export const FieldWorkerDashboard: React.FC = () => {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
+        </div>
+      )}
+
+      {inspections.length > 0 && (
+        <div className="card-surface p-5 space-y-3">
+          <h2 className="text-base font-bold text-slate-900">Recent Field Inspection Audit Log ({inspections.length})</h2>
+          <div className="space-y-2">
+            {inspections.slice(0, 6).map((insp) => (
+              <div key={insp.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-bold text-slate-900">{insp.issueTitle}</div>
+                  <div className="text-slate-600">{insp.findings}</div>
+                  <div className="text-[11px] text-slate-400">
+                    {insp.workerName} · {insp.locality} · {new Date(insp.inspectedAt).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full font-bold bg-white border border-slate-200 text-slate-800">
+                  {insp.inspectionStatus} ({insp.repairProgressPct}%)
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

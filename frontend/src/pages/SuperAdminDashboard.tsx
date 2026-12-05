@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Globe2, Pencil, Shield, Trash2, Users } from 'lucide-react';
+import { Globe2, Pencil, Shield, ShieldAlert, Trash2, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
 import { AuditLogItem, CityZone, RoleName, UserSummary } from '../types/citypulse';
 
 export const SuperAdminDashboard: React.FC = () => {
+  const {
+    demoMode,
+    setDemoMode,
+    verifications,
+    scoreHistory,
+    accountabilityTickets,
+    reviewPenaltyAppeal,
+  } = useCivicIntelligence();
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [zones, setZones] = useState<CityZone[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
@@ -75,6 +85,75 @@ export const SuperAdminDashboard: React.FC = () => {
       </div>
 
       {/* Users & Roles */}
+      <div className="card-surface p-5 flex flex-wrap items-center justify-between gap-4 border-indigo-200 bg-indigo-50/40">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-indigo-600" />
+            Civic Intelligence Governance &amp; Demo Mode Separation
+          </h2>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Toggle Demo Mode independently of production database rows. Pending appeals:{' '}
+            <strong>{scoreHistory.filter((s) => s.appealStatus === 'PENDING_APPEAL').length}</strong> · Suspicious ReportGuard queue:{' '}
+            <strong>{verifications.filter((v) => v.verificationStatus === 'Suspicious').length}</strong> · Open Accountability:{' '}
+            <strong>{accountabilityTickets.filter((t) => t.status !== 'RESOLVED').length}</strong>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDemoMode(!demoMode)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+              demoMode ? 'bg-amber-100 text-amber-950 border-amber-300' : 'bg-emerald-600 text-white border-emerald-600'
+            }`}
+          >
+            {demoMode ? 'DEMO MODE: ON (Isolated)' : 'LIVE DATA ONLY'}
+          </button>
+          <Link to="/reportguard" className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">
+            ReportGuard Queue
+          </Link>
+          <Link to="/trust-score" className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-semibold hover:bg-slate-50">
+            Trust Appeals
+          </Link>
+          <Link to="/accountability" className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">
+            Accountability Audit
+          </Link>
+        </div>
+      </div>
+
+      {scoreHistory.some((s) => s.appealStatus === 'PENDING_APPEAL') && (
+        <div className="card-surface p-5 space-y-3 border-amber-200 bg-amber-50/40">
+          <h2 className="text-sm font-bold text-slate-900">Citizen Civic Trust Appeals Awaiting Review</h2>
+          {scoreHistory
+            .filter((s) => s.appealStatus === 'PENDING_APPEAL')
+            .map((entry) => (
+              <div key={entry.id} className="p-3 rounded-xl bg-white border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-bold text-slate-900">
+                    {entry.userName} ({entry.delta} pts) — {entry.reason}
+                  </div>
+                  <div className="text-slate-600 mt-0.5">Citizen Appeal: {entry.appealNotes}</div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void reviewPenaltyAppeal(entry.id, 'APPROVED_REVERSAL', 'Penalty reversed after Super Admin review.')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                  >
+                    Approve &amp; Reverse Penalty
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void reviewPenaltyAppeal(entry.id, 'REJECTED', 'Penalty upheld after admin review.')}
+                    className="px-3 py-1.5 rounded-lg border border-rose-300 text-rose-700 font-semibold hover:bg-rose-50"
+                  >
+                    Reject Appeal
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+
       <div className="card-surface p-6 space-y-4 overflow-x-auto">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <Users className="w-4 h-4 text-teal-600" />

@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, Camera, CheckCircle2, Cpu, LocateFixed, MapPin, ThumbsUp, UploadCloud } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Cpu, LocateFixed, MapPin, ShieldAlert, ShieldCheck, ThumbsUp, UploadCloud } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
 import { apiClient } from '../services/apiClient';
 import { validateRoadImageFile } from '../services/supabaseClient';
+import { runReportGuardVerification } from '../services/reportGuardService';
+import { findNearestLucknowRoad, reverseGeocodeLucknow } from '../services/environmentalApiService';
+import { ACCOUNTABILITY_FAILURE_LABELS } from '../services/accountabilityService';
+import { AccountabilityFailureCategory, ComplaintClass, ReportGuardVerification } from '../types/civicIntelligence';
 import {
   AiScanResult,
   CATEGORY_LABELS,
@@ -17,7 +22,21 @@ import { CityMapCanvas, isWithinLucknowBounds } from '../components/CityMapCanva
 
 export const ReportProblemPage: React.FC = () => {
   const { user } = useAuth();
+  const {
+    demoIssues,
+    demoMode,
+    overpassRoads,
+    currentUserTrustProfile,
+    runAndRecordReportGuard,
+    fileAccountabilityTicket,
+  } = useCivicIntelligence();
   const navigate = useNavigate();
+
+  const [complaintClass, setComplaintClass] = useState<ComplaintClass>('INFRASTRUCTURE');
+  const [linkedIssueId, setLinkedIssueId] = useState<string>('');
+  const [failureCategory, setFailureCategory] = useState<AccountabilityFailureCategory>('NO_ACTION_TAKEN');
+  const [evidenceNotes, setEvidenceNotes] = useState('');
+  const [targetDepartment, setTargetDepartment] = useState('Lucknow Municipal Corporation (LMC)');
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -27,21 +46,58 @@ export const ReportProblemPage: React.FC = () => {
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 26.8489, lng: 80.9425 });
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'requesting' | 'granted' | 'denied'>('idle');
   const [citizensAffected, setCitizensAffected] = useState(100);
+  const [geocoding, setGeocoding] = useState(false);
 
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [scanning, setScanning] = useState(false);
   const [aiScan, setAiScan] = useState<AiScanResult | null>(null);
   const [aiConfirmed, setAiConfirmed] = useState<boolean | null>(null);
+  const [reportGuardPreview, setReportGuardPreview] = useState<ReportGuardVerification | null>(null);
 
   const [existingIssues, setExistingIssues] = useState<CivicIssue[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateCandidate[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const allComparisonIssues = React.useMemo(() => {
+    if (!demoMode) return existingIssues;
+    const seen = new Set(existingIssues.map((i) => i.id));
+    return [...existingIssues, ...demoIssues.filter((d) => !seen.has(d.id))];
+  }, [existingIssues, demoIssues, demoMode]);
+
+  const nearestRoadInfo = React.useMemo(
+    () => findNearestLucknowRoad(coords.lat, coords.lng, overpassRoads),
+    [coords.lat, coords.lng, overpassRoads]
+  );
+
   useEffect(() => {
     apiClient.listIssues().then(setExistingIssues).catch(() => null);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    runReportGuardVerification({
+      issueId: 'draft',
+      issueTitle: title || `${CATEGORY_LABELS[category]} draft`,
+      description,
+      reporterId: String(user?.id || 'guest'),
+      reporterName: user?.fullName || 'Citizen',
+      locality: nearestRoadInfo.road?.localityHint || 'Lucknow',
+      category,
+      latitude: coords.lat,
+      longitude: coords.lng,
+      file: photoFile,
+      existingIssues: allComparisonIssues,
+    })
+      .then((res) => {
+        if (active) setReportGuardPreview(res.verification);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [coords.lat, coords.lng, category, photoFile, title, description, user, nearestRoadInfo.road?.localityHint, allComparisonIssues]);
 
   useEffect(() => {
     apiClient
@@ -118,6 +174,16 @@ export const ReportProblemPage: React.FC = () => {
     navigate(`/issues/${issueId}`);
   };
 
+  const handleReverseGeocode = async () => {
+    setGeocoding(true);
+    try {
+      const geo = await reverseGeocodeLucknow(coords.lat, coords.lng);
+      setAddressText(geo.displayName);
+    } finally {
+      setGeocoding(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
@@ -127,6 +193,25 @@ export const ReportProblemPage: React.FC = () => {
     setError('');
     setSubmitting(true);
     try {
+      if (complaintClass === 'ACCOUNTABILITY') {
+        if (!linkedIssueId && !evidenceNotes.trim()) {
+          throw new Error('Please link a complaint or provide factual evidence details for accountability review.');
+        }
+        const linked = allComparisonIssues.find((i) => String(i.id) === linkedIssueId);
+        await fileAccountabilityTicket({
+          linkedIssueId: linkedIssueId || null,
+          linkedIssueTitle: linked?.title || null,
+          failureCategory,
+          description,
+          evidenceNotes,
+          evidenceUrl: photoPreview || null,
+          departmentName: targetDepartment,
+          locality: linked?.zoneName || nearestRoadInfo.road?.localityHint || 'Lucknow',
+        });
+        navigate('/accountability');
+        return;
+      }
+
       const created = await apiClient.createIssue(
         {
           title,
@@ -140,11 +225,24 @@ export const ReportProblemPage: React.FC = () => {
           citizensAffectedEstimate: citizensAffected,
           aiGeneratedDescription: aiScan?.generated_description,
           aiConfidenceScore: aiScan?.confidence_score,
-          perceptualHash: aiScan?.perceptual_hash,
+          perceptualHash: reportGuardPreview?.pHash || aiScan?.perceptual_hash,
         },
         photoPreview,
         photoFile
       );
+      await runAndRecordReportGuard({
+        issueId: String(created.id),
+        issueTitle: created.title,
+        description: created.description,
+        reporterId: String(user.id),
+        reporterName: user.fullName,
+        locality: nearestRoadInfo.road?.localityHint || 'Lucknow',
+        category: created.category,
+        latitude: coords.lat,
+        longitude: coords.lng,
+        file: photoFile,
+        existingIssues: allComparisonIssues,
+      });
       navigate(`/issues/${created.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit report');
@@ -174,6 +272,45 @@ export const ReportProblemPage: React.FC = () => {
       )}
 
       {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
+
+      {/* Complaint Type Selector: Infrastructure vs Accountability */}
+      <div className="card-surface p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setComplaintClass('INFRASTRUCTURE')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-colors ${
+              complaintClass === 'INFRASTRUCTURE'
+                ? 'bg-teal-600 text-white border-teal-600'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            A. Infrastructure Road Complaint
+          </button>
+          <button
+            type="button"
+            onClick={() => setComplaintClass('ACCOUNTABILITY')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border inline-flex items-center gap-1.5 transition-colors ${
+              complaintClass === 'ACCOUNTABILITY'
+                ? 'bg-rose-600 text-white border-rose-600'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4" />
+            B. Authority Accountability / Escalation Complaint
+          </button>
+        </div>
+        {currentUserTrustProfile && (
+          <div className="text-xs text-slate-600">
+            Civic Trust Score: <strong>{currentUserTrustProfile.civicTrustScore}/100</strong> ({currentUserTrustProfile.trustLevel})
+            {currentUserTrustProfile.requiresAdditionalVerification && (
+              <span className="ml-2 px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                Additional Verification Active
+              </span>
+            )}
+          </div>
+        )}
+      </div>
 
       <form onSubmit={handleSubmit} className="grid lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 space-y-5">
@@ -247,7 +384,73 @@ export const ReportProblemPage: React.FC = () => {
 
           {/* 2. Issue Details */}
           <div className="card-surface p-5 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">2. Problem Details</h2>
+            <h2 className="text-base font-bold text-slate-900">
+              {complaintClass === 'ACCOUNTABILITY' ? '2. Authority Accountability Details' : '2. Problem Details'}
+            </h2>
+
+            {complaintClass === 'ACCOUNTABILITY' && (
+              <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3">
+                <p className="text-xs text-rose-900">
+                  Accountability complaints are evidence-based reviews linked to unresolved SLA delays or faulty repairs. All submissions undergo independent moderation.
+                </p>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Failure Category</label>
+                    <select
+                      value={failureCategory}
+                      onChange={(e) => setFailureCategory(e.target.value as AccountabilityFailureCategory)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    >
+                      {(Object.keys(ACCOUNTABILITY_FAILURE_LABELS) as AccountabilityFailureCategory[]).map((k) => (
+                        <option key={k} value={k}>
+                          {ACCOUNTABILITY_FAILURE_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Linked Infrastructure Complaint (Optional)</label>
+                    <select
+                      value={linkedIssueId}
+                      onChange={(e) => setLinkedIssueId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    >
+                      <option value="">Standalone Evidence-Backed Ticket</option>
+                      {allComparisonIssues.slice(0, 20).map((item) => (
+                        <option key={item.id} value={String(item.id)}>
+                          {item.trackingCode} · {item.title.slice(0, 42)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Concerned Department</label>
+                    <select
+                      value={targetDepartment}
+                      onChange={(e) => setTargetDepartment(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    >
+                      <option>Lucknow Municipal Corporation (LMC)</option>
+                      <option>PWD Lucknow</option>
+                      <option>Lucknow Development Authority (LDA)</option>
+                      <option>Lucknow Traffic &amp; Road Safety</option>
+                      <option>Jal Kal &amp; Drainage Wing</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Factual Evidence Notes</label>
+                    <input
+                      value={evidenceNotes}
+                      onChange={(e) => setEvidenceNotes(e.target.value)}
+                      placeholder="Dates, photo proof summary, inspection observations..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Issue Title</label>
@@ -316,13 +519,28 @@ export const ReportProblemPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Road Name & Locality</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">Road Name & Locality</label>
+                <button
+                  type="button"
+                  onClick={handleReverseGeocode}
+                  disabled={geocoding}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline disabled:opacity-50"
+                >
+                  {geocoding ? 'Looking up Nominatim address...' : 'Auto-fill from Nominatim OSM'}
+                </button>
+              </div>
               <input
                 value={addressText}
                 onChange={(e) => setAddressText(e.target.value)}
                 placeholder="e.g., Shaheed Path near Gomti Nagar, Lucknow"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
               />
+              {nearestRoadInfo.road && (
+                <div className="mt-1.5 text-[11px] text-teal-800 bg-teal-50 border border-teal-200 rounded-lg px-2.5 py-1.5">
+                  OSM Overpass Road Match: <strong>{nearestRoadInfo.road.name}</strong> ({nearestRoadInfo.road.highwayType}, ~{nearestRoadInfo.distanceMeters}m from center)
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -382,6 +600,40 @@ export const ReportProblemPage: React.FC = () => {
             </div>
           </div>
 
+          {/* AI ReportGuard Pre-Verification Summary */}
+          {reportGuardPreview && complaintClass === 'INFRASTRUCTURE' && (
+            <div className="card-surface p-5 space-y-2.5 border-indigo-200 bg-indigo-50/40">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                  AI ReportGuard Verification Check
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-indigo-200 text-indigo-800">
+                  {reportGuardPreview.verificationStatus} ({reportGuardPreview.overallConfidence}%)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">Authenticity / EXIF</span>
+                  <strong className="text-slate-800">{reportGuardPreview.authenticityStatus}</strong>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">GPS Consistency</span>
+                  <strong className="text-slate-800">{reportGuardPreview.gpsConsistency}</strong>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">pHash + 30m Duplicate</span>
+                  <strong className="text-slate-800">{reportGuardPreview.duplicateProbability}%</strong>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">Spam Risk</span>
+                  <strong className="text-slate-800">{reportGuardPreview.spamRisk}</strong>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-700">{reportGuardPreview.explanation}</p>
+            </div>
+          )}
+
           {/* Duplicate Detection */}
           <div className="card-surface p-5 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -426,7 +678,11 @@ export const ReportProblemPage: React.FC = () => {
             disabled={submitting}
             className="w-full py-3.5 rounded-xl bg-teal-600 text-white font-bold hover:bg-teal-700 disabled:opacity-50 transition-colors shadow-sm"
           >
-            {submitting ? 'Submitting & Computing Priority...' : 'Submit Civic Report'}
+            {submitting
+              ? 'Submitting & Running ReportGuard...'
+              : complaintClass === 'ACCOUNTABILITY'
+                ? 'Submit Evidence-Based Accountability Complaint'
+                : 'Submit Civic Report'}
           </button>
         </div>
       </form>

@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WeatherProvider } from './context/WeatherContext';
+import { CivicIntelligenceProvider } from './context/CivicIntelligenceContext';
 import { Layout } from './components/Layout';
 import { LandingPage } from './pages/LandingPage';
 import { AuthPage } from './pages/AuthPage';
@@ -26,6 +27,10 @@ import { HazardsPage } from './pages/HazardsPage';
 import { PotholesPage } from './pages/PotholesPage';
 import { GovernmentPortalsPage } from './pages/GovernmentPortalsPage';
 import { WeatherSafetyPage } from './pages/WeatherSafetyPage';
+import { ReportGuardPage } from './pages/ReportGuardPage';
+import { CivicTrustPage } from './pages/CivicTrustPage';
+import { DuplicateDetectionPage } from './pages/DuplicateDetectionPage';
+import { AccountabilityPage } from './pages/AccountabilityPage';
 import { RoleName } from './types/citypulse';
 
 const RequireRole: React.FC<{ roles?: RoleName[]; children: React.ReactNode }> = ({ roles, children }) => {
@@ -39,7 +44,8 @@ export function App() {
   return (
     <AuthProvider>
       <WeatherProvider>
-        <BrowserRouter>
+        <CivicIntelligenceProvider>
+          <BrowserRouter>
           <Layout>
             <Routes>
             <Route path="/" element={<LandingPage />} />
@@ -58,6 +64,10 @@ export function App() {
             <Route path="/analytics" element={<AnalyticsPage />} />
             <Route path="/weather-safety" element={<WeatherSafetyPage />} />
             <Route path="/government-portals" element={<GovernmentPortalsPage />} />
+            <Route path="/reportguard" element={<ReportGuardPage />} />
+            <Route path="/trust-score" element={<CivicTrustPage />} />
+            <Route path="/duplicates" element={<DuplicateDetectionPage />} />
+            <Route path="/accountability" element={<AccountabilityPage />} />
 
             <Route
               path="/citizen"
@@ -119,6 +129,7 @@ export function App() {
             </Routes>
           </Layout>
         </BrowserRouter>
+        </CivicIntelligenceProvider>
       </WeatherProvider>
     </AuthProvider>
   );

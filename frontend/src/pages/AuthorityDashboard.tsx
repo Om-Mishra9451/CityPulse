@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardList, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ClipboardList, ShieldCheck } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
+import { isIssueOverdue } from '../services/accountabilityService';
 import {
   CATEGORY_LABELS,
   CityZone,
@@ -18,11 +20,13 @@ import {
 import { CategoryPill, DemoBadge, PriorityBadge, StatusBadge } from '../components/Badges';
 
 export const AuthorityDashboard: React.FC = () => {
+  const { demoMode, demoIssues, assignments, accountabilityTickets, assignOfficerWithSla } = useCivicIntelligence();
   const [issues, setIssues] = useState<CivicIssue[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [zones, setZones] = useState<CityZone[]>([]);
   const [workers, setWorkers] = useState<UserSummary[]>([]);
   const [potholes, setPotholes] = useState<PotholeRecord[]>([]);
+  const [onlyOverdue, setOnlyOverdue] = useState(false);
 
   const [category, setCategory] = useState('');
   const [severity, setSeverity] = useState('');
@@ -57,6 +61,15 @@ export const AuthorityDashboard: React.FC = () => {
     e.preventDefault();
     if (!assigning) return;
     await apiClient.assignIssue(assigning.id, deptId, workerId || undefined, notes);
+    const deptName = departments.find((d) => d.id === deptId)?.name || 'Lucknow Municipal Corporation (LMC)';
+    const officerName = workers.find((w) => String(w.id) === String(workerId))?.fullName || 'Zonal Nodal Officer';
+    await assignOfficerWithSla({
+      issueId: assigning.id,
+      departmentName: deptName,
+      officerName,
+      officerId: workerId ? String(workerId) : undefined,
+      slaHours: 48,
+    });
     setAssigning(null);
     setNotes('');
     load();
@@ -72,8 +85,17 @@ export const AuthorityDashboard: React.FC = () => {
     load();
   };
 
-  const criticalOpen = issues.filter((i) => i.priorityLevel === 'CRITICAL' && i.status !== 'RESOLVED').length;
-  const unassignedCount = issues.filter((i) => !i.departmentId && i.status !== 'RESOLVED').length;
+  const visibleIssues = React.useMemo(() => {
+    const merged = demoMode
+      ? [...issues, ...demoIssues.filter((d) => !issues.some((i) => i.id === d.id))]
+      : issues;
+    if (!onlyOverdue) return merged;
+    return merged.filter((i) => isIssueOverdue(i, assignments.find((a) => a.issueId === String(i.id))));
+  }, [issues, demoIssues, demoMode, onlyOverdue, assignments]);
+
+  const criticalOpen = visibleIssues.filter((i) => i.priorityLevel === 'CRITICAL' && i.status !== 'RESOLVED').length;
+  const unassignedCount = visibleIssues.filter((i) => !i.departmentId && i.status !== 'RESOLVED').length;
+  const overdueCount = visibleIssues.filter((i) => isIssueOverdue(i, assignments.find((a) => a.issueId === String(i.id)))).length;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -84,10 +106,23 @@ export const AuthorityDashboard: React.FC = () => {
             Municipal Authority Operations Desk
           </h1>
           <p className="text-sm text-slate-600">
-            Prioritized triage queue ranked by severity, safety risk, sensitive site proximity, and citizen support.
+            Prioritized triage queue ranked by severity, safety risk, SLA deadlines ({overdueCount} overdue · {accountabilityTickets.length} accountability tickets).
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setOnlyOverdue((v) => !v)}
+            className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 ${
+              onlyOverdue ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-slate-700 border-slate-300'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            Overdue Only ({overdueCount})
+          </button>
+          <Link to="/accountability" className="px-4 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-sm font-semibold hover:bg-rose-100">
+            Accountability Desk ({accountabilityTickets.length})
+          </Link>
           <Link to="/departments" className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50">
             Manage Departments
           </Link>
@@ -167,12 +202,19 @@ export const AuthorityDashboard: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {issues.map((issue) => (
+            {visibleIssues.map((issue) => {
+              const overdue = isIssueOverdue(issue, assignments.find((a) => a.issueId === String(issue.id)));
+              return (
               <tr key={issue.id} className="hover:bg-slate-50/70">
                 <td className="py-3.5 px-4 max-w-xs">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-mono font-semibold text-slate-500">{issue.trackingCode}</span>
                     <DemoBadge isDemo={issue.isDemoData} />
+                    {overdue && (
+                      <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">
+                        OVERDUE
+                      </span>
+                    )}
                   </div>
                   <Link to={`/issues/${issue.id}`} className="font-bold text-slate-900 hover:text-teal-700 block">
                     {issue.title}
@@ -217,7 +259,8 @@ export const AuthorityDashboard: React.FC = () => {
                   </button>
                 </td>
               </tr>
-            ))}
+            );
+            })}
           </tbody>
         </table>
       </div>

@@ -28,6 +28,9 @@ import {
   YAxis,
 } from 'recharts';
 import { useWeatherSafety } from '../context/WeatherContext';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
+import { reverseGeocodeLucknow } from '../services/environmentalApiService';
+import { NominatimAddressResult } from '../types/civicIntelligence';
 import { DEMO_WEATHER_SCENARIOS } from '../data/demoWeatherData';
 import { apiClient } from '../services/apiClient';
 import { CivicIssue } from '../types/citypulse';
@@ -35,6 +38,17 @@ import { PredictedHazardMarker } from '../types/weatherSafety';
 import { CityMapCanvas, isWithinLucknowBounds } from '../components/CityMapCanvas';
 
 export const WeatherSafetyPage: React.FC = () => {
+  const {
+    overpassRoads,
+    roadsLoading,
+    roadsStatusLabel,
+    refreshOverpassRoads,
+  } = useCivicIntelligence();
+  const [geoLat, setGeoLat] = useState(26.8467);
+  const [geoLon, setGeoLon] = useState(80.9462);
+  const [geoResult, setGeoResult] = useState<NominatimAddressResult | null>(null);
+  const [geoLoading, setGeoLoading] = useState(false);
+
   const {
     weather,
     loading,
@@ -663,7 +677,7 @@ export const WeatherSafetyPage: React.FC = () => {
                   <th className="py-2.5 px-3">Date (IST)</th>
                   <th className="py-2.5 px-3">Daily Rain Sum</th>
                   <th className="py-2.5 px-3">Max Rain Prob</th>
-                  <th className="py-2.5 px-3">Max Wind Gusts</th>
+                  <th className="py-2.5 px-3">Max Wind / Gusts</th>
                   <th className="py-2.5 px-3">Advisory Signal</th>
                 </tr>
               </thead>
@@ -681,7 +695,9 @@ export const WeatherSafetyPage: React.FC = () => {
                       <td className="py-3 px-3 font-semibold text-slate-900">{day.dateLabelIst}</td>
                       <td className="py-3 px-3 font-mono text-xs">{day.precipitationSumMm.toFixed(1)} mm</td>
                       <td className="py-3 px-3 font-mono text-xs">{day.precipitationProbabilityMax}%</td>
-                      <td className="py-3 px-3 font-mono text-xs">{day.windGustsMaxKmh} km/h</td>
+                      <td className="py-3 px-3 font-mono text-xs">
+                        {day.windSpeedMaxKmh ?? Math.round(day.windGustsMaxKmh * 0.68)} / {day.windGustsMaxKmh} km/h
+                      </td>
                       <td className="py-3 px-3">
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
@@ -700,6 +716,86 @@ export const WeatherSafetyPage: React.FC = () => {
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* OpenStreetMap Overpass Lucknow Road Network + Nominatim Reverse Geocoding */}
+          <div className="grid lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7 card-surface p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    OpenStreetMap Overpass — Lucknow Road Network ({overpassRoads.length} corridors)
+                  </h2>
+                  <p className="text-xs text-slate-500">{roadsStatusLabel}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshOverpassRoads(true)}
+                  disabled={roadsLoading}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {roadsLoading ? 'Fetching Overpass...' : 'Refresh OSM Roads'}
+                </button>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                {overpassRoads.slice(0, 16).map((road) => (
+                  <div key={road.osmId} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs">
+                    <div className="font-bold text-slate-900 truncate">{road.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {road.localityHint} · Type: <span className="font-mono">{road.highwayType}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 card-surface p-5 space-y-3">
+              <h2 className="text-sm font-bold text-slate-900">Nominatim Reverse Geocoding (Lucknow)</h2>
+              <p className="text-xs text-slate-500">
+                Cached &amp; rate-throttled lookup resolving coordinates to Lucknow road &amp; ward metadata.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={geoLat}
+                  onChange={(e) => setGeoLat(Number(e.target.value))}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+                <input
+                  type="number"
+                  step="0.0001"
+                  value={geoLon}
+                  onChange={(e) => setGeoLon(Number(e.target.value))}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={geoLoading}
+                onClick={async () => {
+                  setGeoLoading(true);
+                  try {
+                    const res = await reverseGeocodeLucknow(geoLat, geoLon);
+                    setGeoResult(res);
+                  } finally {
+                    setGeoLoading(false);
+                  }
+                }}
+                className="w-full py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 disabled:opacity-50"
+              >
+                {geoLoading ? 'Resolving via Nominatim...' : 'Reverse Geocode Coordinates'}
+              </button>
+              {geoResult && (
+                <div className="p-3 rounded-xl border border-teal-200 bg-teal-50/50 text-xs space-y-1">
+                  <div className="font-bold text-slate-900">{geoResult.road || geoResult.suburb || 'Lucknow Ward'}</div>
+                  <div className="text-slate-600">{geoResult.displayName}</div>
+                  <div className="text-[11px] text-teal-800 font-semibold">
+                    Source: {geoResult.source} {geoResult.cached ? '(Cached)' : ''}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </>
       )}

@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, MapPin, PlusCircle, ThumbsUp } from 'lucide-react';
+import { AlertCircle, Award, CheckCircle2, MapPin, PlusCircle, ShieldAlert, ThumbsUp } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
 import { apiClient } from '../services/apiClient';
 import { CivicIssue } from '../types/citypulse';
 import { CategoryPill, DemoBadge, PriorityBadge, StatusBadge } from '../components/Badges';
 
 export const CitizenDashboard: React.FC = () => {
   const { user } = useAuth();
+  const { currentUserTrustProfile, accountabilityTickets } = useCivicIntelligence();
   const [issues, setIssues] = useState<CivicIssue[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -61,6 +63,42 @@ export const CitizenDashboard: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* Civic Trust Score Summary Strip */}
+      {currentUserTrustProfile && (
+        <div className="card-surface p-4 flex flex-wrap items-center justify-between gap-4 border-indigo-200 bg-indigo-50/40">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-lg">
+              {currentUserTrustProfile.civicTrustScore}
+            </div>
+            <div>
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-indigo-600" />
+                Civic Trust Score: {currentUserTrustProfile.civicTrustScore}/100 ({currentUserTrustProfile.trustLevel})
+              </div>
+              <p className="text-xs text-slate-600">
+                Verified complaints: {currentUserTrustProfile.verifiedComplaintsCount} · Active accountability tickets:{' '}
+                {accountabilityTickets.filter((t) => t.status !== 'RESOLVED').length}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/trust-score"
+              className="px-3 py-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-xs font-semibold hover:bg-indigo-50"
+            >
+              Trust Profile &amp; Leaderboard
+            </Link>
+            <Link
+              to="/accountability"
+              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              Accountability &amp; Escalation
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Pending Citizen Verifications */}
       {awaitingVerification.length > 0 && (

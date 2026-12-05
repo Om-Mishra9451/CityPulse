@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../context/AuthContext';
 import { WeatherProvider } from '../context/WeatherContext';
+import { CivicIntelligenceProvider } from '../context/CivicIntelligenceContext';
 import { WeatherSafetyPage } from '../pages/WeatherSafetyPage';
 import { CityMapCanvas } from '../components/CityMapCanvas';
 import { buildDemoWeatherDataset } from '../data/demoWeatherData';
@@ -157,9 +158,11 @@ describe('AI Weather Hazard Prediction & Road Safety System', () => {
     render(
       <AuthProvider>
         <WeatherProvider>
-          <MemoryRouter>
-            <WeatherSafetyPage />
-          </MemoryRouter>
+          <CivicIntelligenceProvider>
+            <MemoryRouter>
+              <WeatherSafetyPage />
+            </MemoryRouter>
+          </CivicIntelligenceProvider>
         </WeatherProvider>
       </AuthProvider>
     );

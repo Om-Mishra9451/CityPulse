@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crosshair, Layers, LocateFixed, Navigation, ZoomIn, ZoomOut } from 'lucide-react';
 import { BlackspotCluster, CATEGORY_LABELS, CivicIssue, HospitalItem } from '../types/citypulse';
 import { PredictedHazardMarker } from '../types/weatherSafety';
+import { OverpassRoadWay } from '../types/civicIntelligence';
 import { PriorityBadge, StatusBadge } from './Badges';
 
 export type MapCityViewport = 'LUCKNOW';
@@ -16,6 +17,8 @@ interface CityMapCanvasProps {
   selectedPredictedMarkerId?: string | null;
   onSelectPredictedMarker?: (marker: PredictedHazardMarker | null) => void;
   weatherOverlayActive?: boolean;
+  overpassRoads?: OverpassRoadWay[];
+  showRoadOverlay?: boolean;
   showDensityZones?: boolean;
   pickerMode?: boolean;
   pickedCoords?: { lat: number; lng: number } | null;
@@ -65,6 +68,8 @@ export const CityMapCanvas: React.FC<CityMapCanvasProps> = ({
   selectedPredictedMarkerId = null,
   onSelectPredictedMarker,
   weatherOverlayActive = false,
+  overpassRoads = [],
+  showRoadOverlay = false,
   showDensityZones = true,
   pickerMode = false,
   pickedCoords,
@@ -111,9 +116,21 @@ export const CityMapCanvas: React.FC<CityMapCanvasProps> = ({
     return { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) };
   };
 
+  const isOverdueIssue = (issue: CivicIssue) =>
+    Boolean(
+      issue.slaDeadlineAt &&
+        issue.status !== 'RESOLVED' &&
+        issue.status !== 'REJECTED' &&
+        new Date(issue.slaDeadlineAt).getTime() < Date.now()
+    );
+
   const pinColor = (issue: CivicIssue) => {
     if (issue.status === 'RESOLVED') return '#16A34A'; // Green: resolved
-    if (isWeatherMode) return '#2563EB'; // Blue: citizen-reported incident in weather hazard mode
+    if (isOverdueIssue(issue)) return '#9333EA'; // Purple: overdue past SLA
+    if (issue.verificationStatus === 'Potential duplicate') return '#D97706'; // Amber: duplicate cluster
+    if (issue.verificationStatus === 'Suspicious') return '#B45309'; // Dark Amber: suspicious human review
+    if (issue.verificationStatus === 'Pending verification') return '#EAB308'; // Yellow: pending verification
+    if (isWeatherMode) return '#2563EB'; // Blue: citizen-reported incident / verified in weather hazard mode
     if (issue.category === 'ROAD_ACCIDENT') return '#DC2626'; // Red: accidents
     if (issue.category === 'ROAD_CONSTRUCTION' || issue.status === 'IN_PROGRESS' || issue.status === 'ASSIGNED') {
       return '#2563EB'; // Blue: construction / active repair
@@ -303,6 +320,17 @@ export const CityMapCanvas: React.FC<CityMapCanvasProps> = ({
             <line key={x} x1={x} y1="0" x2={x} y2="680" stroke="#E2E8F0" strokeDasharray="4 6" />
           ))}
 
+          {/* OSM Overpass Road Network Overlay */}
+          {showRoadOverlay &&
+            overpassRoads.slice(0, 80).map((road) => {
+              const pt = project(road.centerLat, road.centerLon);
+              return (
+                <g key={`osm-${road.osmId}`}>
+                  <circle cx={pt.x} cy={pt.y} r="3.5" fill="#0F766E" opacity="0.6" />
+                </g>
+              );
+            })}
+
           {/* Locality Heatmap / Zone Labels */}
           {showHeatmap &&
             LUCKNOW_CONFIG.zones.map((z) => {
@@ -472,17 +500,19 @@ export const CityMapCanvas: React.FC<CityMapCanvasProps> = ({
       <div className="absolute bottom-3 left-3 z-10 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-3 text-[11px] font-medium text-slate-700 shadow-sm">
         {isWeatherMode ? (
           <>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Citizen Incident</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rotate-45 bg-yellow-500 border border-slate-900/40" /> Predicted Low</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rotate-45 bg-orange-500 border border-slate-900/40" /> Predicted Moderate</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rotate-45 bg-red-600 border border-slate-900/40" /> Predicted High</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Verified / Citizen</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-yellow-500" /> Pending</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-600" /> Duplicate</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-purple-600" /> Overdue SLA</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rotate-45 bg-red-600 border border-slate-900/40" /> Env Risk Zone</span>
             <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-600" /> Resolved</span>
           </>
         ) : (
           <>
             <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-600" /> Accidents</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Road Hazards</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Construction / Active</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-purple-600" /> Overdue</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-600" /> Duplicate</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Hazards</span>
             <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-600" /> Resolved</span>
           </>
         )}

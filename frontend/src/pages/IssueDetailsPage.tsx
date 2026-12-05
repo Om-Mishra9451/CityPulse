@@ -14,7 +14,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
 import { apiClient } from '../services/apiClient';
+import { isIssueOverdue } from '../services/accountabilityService';
 import {
   CATEGORY_LABELS,
   CivicIssue,
@@ -42,6 +44,15 @@ export const IssueDetailsPage: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user, lastIssueEvent } = useAuth();
+  const {
+    demoIssues,
+    assignments,
+    inspections,
+    getVerificationForIssue,
+    reopenComplaintWithEscalation,
+    fileAccountabilityTicket,
+    reviewVerificationDecision,
+  } = useCivicIntelligence();
   const [issue, setIssue] = useState<CivicIssue | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [workers, setWorkers] = useState<UserSummary[]>([]);
@@ -65,7 +76,18 @@ export const IssueDetailsPage: React.FC = () => {
 
   const load = async () => {
     try {
-      const data = await apiClient.getIssue(issueId);
+      let data: CivicIssue | undefined;
+      try {
+        data = await apiClient.getIssue(issueId);
+      } catch {
+        data = demoIssues.find((d) => d.id === issueId);
+      }
+      if (!data) {
+        data = demoIssues.find((d) => d.id === issueId);
+      }
+      if (!data) {
+        throw new Error('Complaint not found.');
+      }
       setIssue(data);
       setCorrectCat(data.category);
       setCorrectSev(data.severity);
@@ -193,6 +215,10 @@ export const IssueDetailsPage: React.FC = () => {
   };
 
   const pb = issue.priorityBreakdown;
+  const rg = getVerificationForIssue(issue.id);
+  const asg = assignments.find((a) => a.issueId === String(issue.id));
+  const issueInspections = inspections.filter((insp) => insp.issueId === String(issue.id));
+  const overdue = isIssueOverdue(issue, asg);
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -460,6 +486,113 @@ export const IssueDetailsPage: React.FC = () => {
 
         {/* Right: Role Action Panels */}
         <div className="lg:col-span-5 space-y-5">
+          {/* AI ReportGuard Verification Summary */}
+          {rg && (
+            <div className="card-surface p-5 space-y-2.5 border-indigo-200 bg-indigo-50/40">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">AI ReportGuard Verification</h2>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-indigo-200 text-indigo-800">
+                  {rg.verificationStatus} ({rg.overallConfidence}%)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">Authenticity</span>
+                  <strong>{rg.authenticityStatus}</strong>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">GPS Consistency</span>
+                  <strong>{rg.gpsConsistency}</strong>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">Duplicate Prob.</span>
+                  <strong>{rg.duplicateProbability}%</strong>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-400 block">Spam Risk</span>
+                  <strong>{rg.spamRisk}</strong>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-700">{rg.explanation}</p>
+              {isAuthority && rg.humanReviewStatus === 'Pending Review' && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void reviewVerificationDecision(String(issue.id), 'APPROVED_VERIFIED', 'Verified via issue detail panel.')}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                  >
+                    Approve Genuine
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void reviewVerificationDecision(String(issue.id), 'REJECTED_AFTER_REVIEW', 'Rejected after human inspection.')}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                  >
+                    Reject After Review
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SLA / Overdue & Accountability Escalation Panel */}
+          <div className={`card-surface p-5 space-y-2.5 ${overdue ? 'border-purple-300 bg-purple-50/40' : ''}`}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-purple-600" />
+                Accountability &amp; SLA Tracking
+              </h2>
+              {overdue && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-600 text-white">
+                  OVERDUE SLA
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-slate-600 space-y-1">
+              <div>Department: <strong>{issue.departmentName || asg?.departmentName || 'Pending Assignment'}</strong></div>
+              <div>Officer: <strong>{asg?.officerName || issue.assignedWorkerName || 'Unassigned'}</strong></div>
+              {issueInspections.length > 0 && (
+                <div>
+                  Latest Field Inspection: <strong>{issueInspections[0].inspectionStatus}</strong> ({issueInspections[0].repairProgressPct}%) ·{' '}
+                  {new Date(issueInspections[0].inspectedAt).toLocaleString('en-IN')}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  await reopenComplaintWithEscalation(issue.id, 'Citizen reopened complaint for accountability audit.');
+                  setMessage(`Complaint ${issue.trackingCode} reopened & escalated.`);
+                  load();
+                }}
+                className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reopen Complaint
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ticket = await fileAccountabilityTicket({
+                    linkedIssueId: String(issue.id),
+                    linkedIssueTitle: issue.title,
+                    failureCategory: overdue ? 'NO_ACTION_TAKEN' : 'POOR_QUALITY_REPAIR',
+                    description: `Escalated ${issue.trackingCode} from Issue Details view.`,
+                    evidenceNotes: 'Citizen escalated complaint for supervisory action review.',
+                    departmentName: issue.departmentName || 'Lucknow Municipal Corporation (LMC)',
+                    locality: issue.zoneName || 'Lucknow',
+                  });
+                  setMessage(`Accountability ticket ${ticket.id} created.`);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 inline-flex items-center gap-1"
+              >
+                <ShieldAlert className="w-3 h-3" />
+                Escalate Failure
+              </button>
+            </div>
+          </div>
+
           {/* Citizen Verification Panel */}
           {canVerify && (
             <div className="card-surface p-5 border-teal-300 bg-teal-50/40 space-y-3">

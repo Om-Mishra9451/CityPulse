@@ -4,6 +4,7 @@ import { Calendar, CloudRain, Filter, MapPin, Navigation, PlusCircle, Search } f
 import { apiClient } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import { useWeatherSafety } from '../context/WeatherContext';
+import { useCivicIntelligence } from '../context/CivicIntelligenceContext';
 import {
   BlackspotCluster,
   CATEGORY_LABELS,
@@ -23,11 +24,13 @@ import { CategoryPill, PriorityBadge, ProvenanceBadge, StatusBadge } from '../co
 export const CityMapPage: React.FC = () => {
   const { globalSearch } = useAuth();
   const { predictedMarkers, demoMode, weather } = useWeatherSafety();
+  const { demoIssues, overpassRoads, demoMode: civicDemoMode } = useCivicIntelligence();
   const [issues, setIssues] = useState<CivicIssue[]>([]);
   const [hospitals, setHospitals] = useState<HospitalItem[]>([]);
   const [blackspots, setBlackspots] = useState<BlackspotCluster[]>([]);
   const [showHospitals, setShowHospitals] = useState(true);
   const [showWeatherOverlay, setShowWeatherOverlay] = useState(true);
+  const [showRoadOverlay, setShowRoadOverlay] = useState(true);
   const [selectedPredicted, setSelectedPredicted] = useState<PredictedHazardMarker | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [locality, setLocality] = useState('');
@@ -51,9 +54,15 @@ export const CityMapPage: React.FC = () => {
 
   const effectiveSearch = (search || globalSearch).trim().toLowerCase();
 
+  const mergedIssues = useMemo(() => {
+    if (!civicDemoMode || demoIssues.length === 0) return issues;
+    const seen = new Set(issues.map((i) => i.id));
+    return [...issues, ...demoIssues.filter((d) => !seen.has(d.id))];
+  }, [issues, demoIssues, civicDemoMode]);
+
   const filtered = useMemo(() => {
     const now = Date.now();
-    return issues.filter((i) => {
+    return mergedIssues.filter((i) => {
       if (locality) {
         const lq = locality.toLowerCase();
         if (!(i.zoneName || '').toLowerCase().includes(lq) && !(i.addressText || '').toLowerCase().includes(lq)) {
@@ -80,7 +89,7 @@ export const CityMapPage: React.FC = () => {
       }
       return true;
     });
-  }, [issues, locality, category, severity, status, dateWindow, effectiveSearch]);
+  }, [mergedIssues, locality, category, severity, status, dateWindow, effectiveSearch]);
 
   const selectedIssue = useMemo(
     () => filtered.find((i) => i.id === selectedId) || filtered[0] || null,
@@ -121,6 +130,15 @@ export const CityMapPage: React.FC = () => {
               DEMO DATA ({weather?.scenarioLabel})
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setShowRoadOverlay((v) => !v)}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold border ${
+              showRoadOverlay ? 'bg-teal-50 text-teal-800 border-teal-200' : 'bg-white text-slate-600 border-slate-200'
+            }`}
+          >
+            {showRoadOverlay ? `OSM Roads (${overpassRoads.length})` : 'Show OSM Roads'}
+          </button>
           <button
             type="button"
             onClick={() => setShowHospitals((v) => !v)}
@@ -213,6 +231,8 @@ export const CityMapPage: React.FC = () => {
             selectedPredictedMarkerId={selectedPredicted?.id || null}
             onSelectPredictedMarker={(m) => setSelectedPredicted(m)}
             weatherOverlayActive={showWeatherOverlay}
+            overpassRoads={overpassRoads}
+            showRoadOverlay={showRoadOverlay}
             selectedIssueId={selectedIssue?.id || null}
             onSelectIssue={(i) => {
               setSelectedPredicted(null);

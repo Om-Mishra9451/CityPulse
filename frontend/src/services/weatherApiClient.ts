@@ -1,7 +1,7 @@
 import { DailyWeatherPoint, HourlyWeatherPoint, LucknowWeatherData } from '../types/weatherSafety';
 
 export const LUCKNOW_OPEN_METEO_URL =
-  'https://api.open-meteo.com/v1/forecast?latitude=26.8467&longitude=80.9462&hourly=rain,precipitation,precipitation_probability,showers,wind_speed_10m,wind_gusts_10m,relative_humidity_2m,soil_moisture_0_to_7cm,weather_code&daily=precipitation_sum,precipitation_probability_max,wind_gusts_10m_max&timezone=Asia%2FKolkata&forecast_days=7';
+  'https://api.open-meteo.com/v1/forecast?latitude=26.8467&longitude=80.9462&hourly=rain,precipitation,precipitation_probability,showers,wind_speed_10m,wind_gusts_10m,relative_humidity_2m,soil_moisture_0_to_7cm,temperature_2m,weather_code&daily=precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max&timezone=Asia%2FKolkata&forecast_days=7';
 
 export function formatIstTimestamp(dateInput: Date | string): string {
   const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
@@ -101,12 +101,14 @@ interface OpenMeteoRawResponse {
     wind_gusts_10m?: Array<number | null>;
     relative_humidity_2m?: Array<number | null>;
     soil_moisture_0_to_7cm?: Array<number | null>;
+    temperature_2m?: Array<number | null>;
     weather_code?: Array<number | null>;
   };
   daily?: {
     time?: string[];
     precipitation_sum?: Array<number | null>;
     precipitation_probability_max?: Array<number | null>;
+    wind_speed_10m_max?: Array<number | null>;
     wind_gusts_10m_max?: Array<number | null>;
   };
 }
@@ -133,6 +135,7 @@ export function normalizeOpenMeteoPayload(raw: OpenMeteoRawResponse, now: Date =
       windGustsKmh: safeNumber(raw.hourly?.wind_gusts_10m, idx, 0),
       relativeHumidity: safeNumber(raw.hourly?.relative_humidity_2m, idx, 0),
       soilMoisture: safeNumber(raw.hourly?.soil_moisture_0_to_7cm, idx, 0.2),
+      temperatureC: safeNumber(raw.hourly?.temperature_2m, idx, 29),
       weatherCode,
       weatherLabel: describeWmoWeatherCode(weatherCode),
     };
@@ -173,6 +176,7 @@ export function normalizeOpenMeteoPayload(raw: OpenMeteoRawResponse, now: Date =
     dateLabelIst: formatIstDateLabel(d),
     precipitationSumMm: safeNumber(raw.daily?.precipitation_sum, idx, 0),
     precipitationProbabilityMax: safeNumber(raw.daily?.precipitation_probability_max, idx, 0),
+    windSpeedMaxKmh: safeNumber(raw.daily?.wind_speed_10m_max, idx, 0),
     windGustsMaxKmh: safeNumber(raw.daily?.wind_gusts_10m_max, idx, 0),
   }));
 
