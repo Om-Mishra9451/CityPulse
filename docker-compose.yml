@@ -1,0 +1,64 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: citypulse
+      POSTGRES_USER: citypulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-citypulse_dev_secret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citypulse"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  ai-service:
+    build: ./ai-service
+    ports:
+      - "8000:8000"
+    environment:
+      YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-}
+
+  backend:
+    build: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      ai-service:
+        condition: service_started
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DATABASE_URL: jdbc:postgresql://postgres:5432/citypulse
+      DATABASE_USER: citypulse
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-citypulse_dev_secret}
+      REDIS_HOST: redis
+      AI_SERVICE_URL: http://ai-service:8000
+      PUBLIC_UPLOAD_URL: ${PUBLIC_UPLOAD_URL:-/uploads}
+      GNEWS_API_KEY: ${GNEWS_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-ReplaceWith32ByteMinimumProductionSecretKey!}
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:5173
+    volumes:
+      - uploads_data:/app/uploads
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  pgdata:
+  uploads_data:

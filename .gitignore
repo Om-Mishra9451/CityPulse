@@ -1,0 +1,27 @@
+# Environment & Secrets
+.env
+.env.local
+frontend/.env
+frontend/.env.local
+*.pem
+*.key
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Java / Backend
+backend/target/
+backend/uploads/
+
+# Python / AI Service
+ai-service/.venv/
+ai-service/__pycache__/
+ai-service/.pytest_cache/
+*.pyc
+
+# OS / IDE
+.DS_Store
+.idea/
+*.iml

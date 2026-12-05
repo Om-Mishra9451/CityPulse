@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: citypulse-config
+  namespace: citypulse
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  DATABASE_URL: "jdbc:postgresql://postgres:5432/citypulse"
+  DATABASE_USER: "citypulse"
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  AI_SERVICE_URL: "http://ai-service:8000"
+  PUBLIC_UPLOAD_URL: "/uploads"
+  UPLOAD_DIR: "/app/uploads"
+  CORS_ALLOWED_ORIGINS: "https://citypulse.example.in,http://localhost:3000"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: citypulse-secrets
+  namespace: citypulse
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "REPLACE_WITH_SECURE_DB_PASSWORD"
+  JWT_SECRET: "REPLACE_WITH_MIN_32_BYTE_PRODUCTION_JWT_SECRET"

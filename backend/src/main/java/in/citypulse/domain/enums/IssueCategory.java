@@ -1,0 +1,18 @@
+package in.citypulse.domain.enums;
+
+public enum IssueCategory {
+    POTHOLE,
+    FALLEN_TREE,
+    OPEN_MANHOLE,
+    TRAFFIC_SIGNAL_FAILURE,
+    GARBAGE,
+    WATER_LEAKAGE,
+    DRAINAGE,
+    WATERLOGGING,
+    STREETLIGHT,
+    ROAD_DAMAGE,
+    ROAD_ACCIDENT,
+    TRAFFIC_PROBLEM,
+    ROAD_CONSTRUCTION,
+    OTHER
+}
